@@ -1,0 +1,104 @@
+# Tiny Tapeout project information
+project:
+  title:        "Jane Street Protocol Emulator"      # Project title
+  author:       "Jane Street Protocol Emulator team" # Your name
+  discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
+  description:  "Programmable state-machine protocol emulator (UART, SPI, I2C, JTAG and more) controlled over I2C"
+  language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
+  clock_hz:     50000000       # Clock frequency in Hz (or 0 if not applicable)
+
+  # How many tiles your design occupies? A single tile is about 202x155 uM.
+  tiles: "8x4"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2, 8x2, 3x4, 4x4, 5x4, 6x4 or 8x4
+
+  # Your top module name must start with "tt_um_". Make it unique by including your github username:
+  top_module:  "tt_um_js_protocol_emulator"
+
+  # List your project's source files here.
+  # Source files must be in ./src and you must list each source file separately, one per line.
+  # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
+  source_files:
+    - "sync_fifo.v"
+    - "apb_master.v"
+    - "apb_interconnect.v"
+    - "apb_imem.v"
+    - "apb_fifo_bank.v"
+    - "apb_subsys.v"
+    - "i2c_detector.v"
+    - "i2c_collector.v"
+    - "i2c_transmitter.v"
+    - "i2c_ack_sender.v"
+    - "i2c_fsm.v"
+    - "i2c_slave_top.v"
+    - "imem.v"
+    - "load_reg.v"
+    - "cfg_irq_design.v"
+    - "io_map.v"
+    - "persona_rom.v"
+    - "crc_core.v"
+    - "apb_crc.v"
+    - "parity_unit.v"
+    - "apb_parity.v"
+    - "ERR_FLAGS.v"
+    - "clk_rec.v"
+    - "apb_clk_rec.v"
+    - "apb_addr_match.v"
+    - "decoder.v"
+    - "pc.v"
+    - "scratch.v"
+    - "isr_design.v"
+    - "osr_design.v"
+    - "machine.v"
+    - "pio.v"
+    - "sm_debug.v"
+    - "scope.v"
+    - "blackbox.v"
+    - "probe.v"
+    - "parity_slot.v"
+    - "line_codec.v"
+    - "protocol_helper.v"
+    - "protocol_helper_top.v"
+    - "gremlin_prbs.v"
+    - "gremlin_sweep.v"
+    - "gremlin_chaos.v"
+    - "gremlin_watch.v"
+    - "gremlin.v"
+    - "chip_top_ctrl.v"
+    - "pad_overlay.v"
+    - "emulator_core.v"
+    - "tt_um_js_protocol_emulator.v"
+
+# The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
+# This section is for the datasheet/website. Use descriptive names (e.g., RX, TX, MOSI, SCL, SEG_A, etc.).
+pinout:
+  # Inputs
+  ui[0]: "PIN0 (logical pin 0, programmable input)"
+  ui[1]: "PIN1 (logical pin 1, programmable input)"
+  ui[2]: "PIN2 (logical pin 2, programmable input)"
+  ui[3]: "PIN3 (logical pin 3, programmable input)"
+  ui[4]: "PIN4 (logical pin 4, programmable input)"
+  ui[5]: "PIN5 (logical pin 5, programmable input)"
+  ui[6]: "PIN6 (logical pin 6, programmable input)"
+  ui[7]: "SCL (host I2C clock)"
+
+  # Outputs
+  uo[0]: "PIN7 (logical pin 7, programmable output)"
+  uo[1]: "PIN8 (logical pin 8, programmable output)"
+  uo[2]: "PIN9 (logical pin 9, programmable output)"
+  uo[3]: "PIN10 (logical pin 10, programmable output)"
+  uo[4]: "PIN11 (logical pin 11, programmable output)"
+  uo[5]: "PIN12 (logical pin 12, programmable output)"
+  uo[6]: "PIN13 (logical pin 13, programmable output)"
+  uo[7]: "IRQ (interrupt to host)"
+
+  # Bidirectional pins
+  uio[0]: "PIN14 (logical pin 14, programmable bidirectional)"
+  uio[1]: "PIN15 (logical pin 15, programmable bidirectional)"
+  uio[2]: "PIN16 (logical pin 16, programmable bidirectional)"
+  uio[3]: "PIN17 (logical pin 17, programmable bidirectional)"
+  uio[4]: "PIN18 (logical pin 18, programmable bidirectional)"
+  uio[5]: "PIN19 (logical pin 19, programmable bidirectional)"
+  uio[6]: "PIN20 (logical pin 20, programmable bidirectional)"
+  uio[7]: "SDA (host I2C data, open drain)"
+
+# Do not change!
+yaml_version: 6
