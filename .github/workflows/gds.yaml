@@ -18,6 +18,22 @@ jobs:
         with:
           pdk: ihp-sg13cmos5l # or ihp-sg13g2
 
+      - name: Run summary
+        if: always()
+        run: |
+          R=runs/wokwi
+          {
+            echo "## GDS run summary"
+            echo '```'
+            echo "== error.log =="; tail -20 $R/error.log 2>/dev/null
+            echo "== last steps =="; ls -d $R/[0-9]* 2>/dev/null | sort -V | tail -5
+            echo "== metrics =="
+            grep -E '"(timing__setup__ws|timing__hold__ws|timing__setup_vio__count|timing__hold_vio__count|design__instance__utilization|route__drc_errors|design__lvs_error__count|magic__drc_error__count|antenna__violating__nets)"' $R/final/metrics.json 2>/dev/null
+            echo "== congestion =="; grep -h "^Total " $R/*globalrouting*/*.log 2>/dev/null | tail -2
+            echo "== flow.log errors =="; grep -iE "error|violation" $R/flow.log 2>/dev/null | tail -15
+            echo '```'
+          } >> $GITHUB_STEP_SUMMARY
+
   precheck:
     needs: gds
     runs-on: ubuntu-26.04
