@@ -9,6 +9,15 @@
 //   uio[6:0]       logical pins 14-20 (bidirectional, IO map)
 //   uio[7]         SDA  (host I2C, open drain: out = 0, oe = sda_oe)
 //
+//   Fixed pins of the JS Version 6 blocks (given to them by IO map OWNER, 0x09E):
+//   uio[5] D+      logical pin 19   USB low speed, OWNER[0]. The board needs the 1.5 k pull-up on D-.
+//   uio[6] D-      logical pin 20
+//   ui_in[4]       CRS_DV  logical pin 4    RMII receive (10 Mbit), OWNER[1]
+//   ui_in[5]       RXD0    logical pin 5
+//   ui_in[6]       RXD1    logical pin 6
+//   RMII REF_CLK has no chip pin: the board oscillator (50 MHz) drives both clk and the PHY.
+//   MDC / MDIO are ordinary SM0 pins.
+//
 // Reset: rst_n is asserted asynchronously and released through a 2-FF synchroniser
 // (load_reg, i2c_fsm and the other blocks assume a synchronous deassert).
 // After reset: LOAD = 1 (load mode), SM0 off, PAGE = 0. A deselected design loses its state,

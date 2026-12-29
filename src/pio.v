@@ -75,7 +75,15 @@ module pio #(
   output wire [DW-1:0]    crc_tap_data,
   output wire [4:0]       crc_tap_n,
   output wire             crc_tap_lsb,
-  output wire             crc_tap_is_out
+  output wire             crc_tap_is_out,
+
+  // ---- CRC control from the SM program (to / from apb_crc) --------------------
+  output wire             crc_init,
+  output wire [1:0]       crc_prof,
+  output wire             crc_check,
+  output wire             crc_send,
+  input  wire [31:0]      crc_result,
+  input  wire             crc_busy
 );
 
   machine #(.DW(DW), .NPINS(NPINS), .NIN(NIN)) u_machine (
@@ -99,7 +107,8 @@ module pio #(
     .err_rx_ovf(sm_rx_ovf), .err_tx_unf(sm_tx_unf),
     .err_sw(sm_err_sw),
     .crc_tap_vld(crc_tap_vld), .crc_tap_data(crc_tap_data), .crc_tap_n(crc_tap_n),
-    .crc_tap_lsb(crc_tap_lsb), .crc_tap_is_out(crc_tap_is_out)
+    .crc_tap_lsb(crc_tap_lsb), .crc_tap_is_out(crc_tap_is_out),
+    .crc_init(crc_init), .crc_prof(crc_prof), .crc_check(crc_check), .crc_send(crc_send), .crc_result(crc_result), .crc_busy(crc_busy)
   );
 endmodule
 `default_nettype wire

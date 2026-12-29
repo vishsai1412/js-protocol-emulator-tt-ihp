@@ -1,12 +1,15 @@
 `timescale 1ns/1ps
 
 // CFG + IRQ control and status register block for the PIO-style state machine (APB slave)
+// Updated for JSVersion6: adds USB (packet, suspend/resume) and Ethernet RX IRQ bits
+//   to ext_irq_i / IRQ_OUT / IRQ_STATUS, and restores the ena write/update gate port.
 module cfg_irq_block #(
-        parameter ADDR_W     = 10,
-    parameter DATA_W     = 16
+    parameter ADDR_W = 10,
+    parameter DATA_W = 16
 )(
     input  wire                   clk,
     input  wire                   rst_n,
+    input  wire                   ena,
 
     // APB
     input  wire [ADDR_W-1:0]      paddr,
@@ -29,10 +32,13 @@ module cfg_irq_block #(
     // IRQ flag set/clear masks from the SM and interrupt output to host
     input  wire [3:0]             sm_irq_set,
     input  wire [3:0]             sm_irq_clr,
-    // External level interrupt sources (FIX F-CFG-1, JS v5 sec. 4/5):
-    //   [0] ERR_FLAGS err_irq_o   ("each flag can raise the IRQ")
-    //   [1] ADDR_MATCH irq_out    ("the wake can also raise an interrupt")
-    input  wire [1:0]             ext_irq_i,
+    // External level interrupt sources (JS v5 + JS v6):
+    //   [0] ERR_FLAGS err_irq_o       (bit  9 in IRQ_OUT / IRQ_STATUS)
+    //   [1] ADDR_MATCH irq_out        (bit 10 in IRQ_OUT / IRQ_STATUS)
+    //   [2] USB packet event IRQ      (bit 11 in IRQ_OUT / IRQ_STATUS) -- JS v6 (slot 17)
+    //   [3] USB suspend/resume IRQ    (bit 12 in IRQ_OUT / IRQ_STATUS) -- JS v6 (slot 17)
+    //   [4] Ethernet RX frame IRQ     (bit 13 in IRQ_OUT / IRQ_STATUS) -- JS v6 (slot 18)
+    input  wire [4:0]             ext_irq_i,
     output wire [3:0]             irq_flags_o,
     output wire                   irq_out,
 
@@ -80,7 +86,7 @@ module cfg_irq_block #(
     localparam [ADDR_W-1:0] ADDR_GPIO_OUT_HI = 10'h04B;
     localparam [ADDR_W-1:0] ADDR_GPIO_OE_LO  = 10'h04C;
     localparam [ADDR_W-1:0] ADDR_GPIO_OE_HI  = 10'h04D;
-    localparam [ADDR_W-1:0] ADDR_IRQ_STATUS  = 10'h04E;   // RO, FIX F-CFG-1: raw sources, same layout as IRQ_OUT
+    localparam [ADDR_W-1:0] ADDR_IRQ_STATUS  = 10'h04E;   // RO: raw sources, same layout as IRQ_OUT
 
     // SM register window: 0x060..0x07F (moved from 0x0100, which is now IMEM)
     localparam [ADDR_W-1:0] SM_BASE_ADDR   = 10'h060;
@@ -117,11 +123,20 @@ module cfg_irq_block #(
     // FSTAT pack: [3] TX_EMPTY, [2] TX_FULL, [1] RX_EMPTY, [0] RX_FULL
     wire [15:0] fstat_val    = {12'h000, tx_empty, tx_full, rx_empty, rx_full};
 
-    // IRQ_OUT: [3:0] flag enables, [4] RX not-empty enable, [8] TX not-full enable,
-    //          [9] ERR_FLAGS enable, [10] ADDR_MATCH wake enable (FIX F-CFG-1), [15] active-low
+    // IRQ_OUT:    [3:0]  SM flag enables
+    //             [4]    RX FIFO not-empty enable
+    //             [7:5]  reserved
+    //             [8]    TX FIFO not-full enable
+    //             [9]    ERR_FLAGS err_irq_o enable       (ext_irq_i[0])
+    //             [10]   ADDR_MATCH wake irq enable       (ext_irq_i[1])
+    //             [11]   USB packet event irq enable      (ext_irq_i[2], JS v6)
+    //             [12]   USB suspend/resume irq enable    (ext_irq_i[3], JS v6)
+    //             [13]   Ethernet RX frame irq enable     (ext_irq_i[4], JS v6)
+    //             [14]   reserved
+    //             [15]   active-low polarity
     // IRQ_STATUS (RO): same bit positions, unmasked sources; [15] = irq_raw (before polarity)
-    wire [14:0] irq_src      = {4'b0, ext_irq_i, ~tx_full, 3'b0, ~rx_empty, irq_flags_q};
-    wire        irq_raw      = |(irq_src[10:0] & irq_out_cfg_q[10:0]);
+    wire [14:0] irq_src      = {1'b0, ext_irq_i, ~tx_full, 3'b0, ~rx_empty, irq_flags_q};
+    wire        irq_raw      = |(irq_src[13:0] & irq_out_cfg_q[13:0]);
 
     assign pready      = 1'b1; // Zero wait states
     assign pslverr     = 1'b0; // Reserved reads return 0; run-mode write gating (PSLVERR) is done in apb_subsys
@@ -152,7 +167,7 @@ module cfg_irq_block #(
             sm_instr_we_o          <= 1'b0;
             sm_instr_wdata_o       <= 16'h0000;
             sm_sticky_err_q        <= 2'b00;
-        end else begin
+        end else if (ena) begin
             // Default single-cycle pulses back to 0 each clock unless written this cycle
             sm_restart_pulse_o     <= 1'b0;
             clkdiv_restart_pulse_o <= 1'b0;
@@ -193,6 +208,11 @@ module cfg_irq_block #(
                     end
                 endcase
             end
+        end else begin
+            // Clear single-cycle pulses when disabled; hold all stateful registers
+            sm_restart_pulse_o     <= 1'b0;
+            clkdiv_restart_pulse_o <= 1'b0;
+            sm_instr_we_o          <= 1'b0;
         end
     end
 
@@ -251,7 +271,7 @@ module cfg_irq_block #(
     always @(*) if (!f_past_valid) assume(!rst_n);
     always @(*) begin
         assert(pready && !pslverr);
-        assert(irq_out == (irq_out_cfg_q[15] ^ (|(irq_src[10:0] & irq_out_cfg_q[10:0]))));
+        assert(irq_out == (irq_out_cfg_q[15] ^ (|(irq_src[13:0] & irq_out_cfg_q[13:0]))));
     end
     always @(posedge clk) if (f_past_valid && rst_n && $past(rst_n)) begin
         // lock rule: SM configuration can only change in load mode

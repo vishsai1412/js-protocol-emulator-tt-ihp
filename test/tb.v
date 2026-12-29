@@ -8,11 +8,13 @@
 */
 module tb ();
 
+`ifndef SDF_FILE
   initial begin
     $dumpfile("tb.fst");
     $dumpvars(0, tb);
     #1;
   end
+`endif
 
   reg clk;
   reg rst_n;
@@ -30,6 +32,10 @@ module tb ();
   wire sda_line = host_sda & ~(uio_oe[7] & ~uio_out[7]);
   wire [7:0] ui_in  = {host_scl, ui_lo};
   wire [7:0] uio_in = {sda_line, uio_lo};
+
+`ifdef SDF_FILE
+  initial $sdf_annotate(`SDF_FILE, user_project);
+`endif
 
   tt_um_js_protocol_emulator user_project (
       .ui_in  (ui_in),    // Dedicated inputs

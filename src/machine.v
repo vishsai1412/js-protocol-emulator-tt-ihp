@@ -78,7 +78,23 @@ module machine #(
   output wire [DW-1:0]     crc_tap_data,   // the n bits that crossed, right-aligned
   output wire [4:0]        crc_tap_n,      // 1..DW
   output wire              crc_tap_lsb,    // 1: bit0 was first on the wire
-  output wire              crc_tap_is_out  // 1: OUT (transmit), 0: IN (receive)
+  output wire              crc_tap_is_out, // 1: OUT (transmit), 0: IN (receive)
+
+  // ---- CRC control from the SM program (to / from apb_crc) -------------------
+  //   IRQ CRC INIT n (0xC010 + 2n) : select CRC type n and load its seed (start of a frame, TX and RX)
+  //        0xC010 custom (CRC registers)  0xC012 CRC-5/USB  0xC014 CRC-16/USB  0xC016 CRC-32
+  //   IRQ CRC CHECK  (0xC011) : compare with RESIDUE, mismatch -> ERR bit 1 (end of an RX frame)
+  //   MOV OSR, CRC   (0xA0E5) : CRC result [15:0]  -> OSR, then send it with OUT (end of a TX frame)
+  //   MOV OSR, CRC_HI(0xA0E4) : CRC result [31:16] -> OSR, for CRCs wider than 16 bits
+  //                             LSB-first protocols send CRC then CRC_HI, MSB-first the other way round.
+  //                             After either MOV the engine ignores OUT chunks until the next INIT.
+  //   All of them stall while the CRC engine is still consuming a multi-bit chunk.
+  output wire              crc_init,       // pulse
+  output wire [1:0]        crc_prof,       // CRC type for crc_init
+  output wire              crc_check,      // pulse
+  output wire              crc_send,       // pulse: CRC copied to the OSR
+  input  wire [31:0]       crc_result,     // after REFOUT / XOROUT, right-aligned
+  input  wire              crc_busy
 );
 
   // --------------------------------------------------------------------------
@@ -173,7 +189,7 @@ module machine #(
 
   wire [4:0]  cnt_n  = (op2 == 5'd0 || op2 > dw_max) ? dw_max : op2;   // IN/OUT bit count
 
-  // IN / MOV source mux  (0 PINS, 1 X, 2 Y, 3 NULL, 6 ISR, 7 OSR)
+  // IN / MOV source mux  (0 PINS, 1 X, 2 Y, 3 NULL, 4 CRC [31:16], 5 CRC [15:0], 6 ISR, 7 OSR)
   wire [2:0]   src_sel = (op == 3'd2) ? op1 : op2[2:0];   // IN: bits 7:5, MOV: bits 2:0
   reg [DW-1:0] srcv;
   always @* begin
@@ -181,13 +197,17 @@ module machine #(
       3'd0:    srcv = in_pins_val;
       3'd1:    srcv = x_q;
       3'd2:    srcv = y_q;
+      3'd4:    srcv = crc_result[31:16];
+      3'd5:    srcv = crc_result[15:0];
       3'd6:    srcv = isr_q;
       3'd7:    srcv = osr_q;
       default: srcv = {DW{1'b0}};
     endcase
   end
 
-    // 4 flags. With one SM "REL" (op2[4]) has no effect; op2[3:2] are ignored.
+  // 4 flags. IRQ with op2[4:3] = 10 is a CRC command (see below); WAIT IRQ ignores op2[4:2].
+  wire       is_crc_cmd = (op == 3'd6) && (op2[4:3] == 2'b10);
+  wire       is_crc_src = ((op == 3'd5) || (op == 3'd2)) && (src_sel[2:1] == 2'b10);   // MOV / IN from CRC
   wire [1:0] irq_idx = op2[1:0];
 
   // --------------------------------------------------------------------------
@@ -263,6 +283,7 @@ module machine #(
           if (rx_full) stall = 1'b1;
           else begin push_r = 1'b1; push_d = isr_shifted; isr_flush = 1'b1; end
         end
+        if (is_crc_src && crc_busy) stall = 1'b1;              // IN CRC: wait for the final value
       end
       // ---------------------------------------------------------------- OUT
       3'd3: begin
@@ -314,12 +335,15 @@ module machine #(
           3'd7: osr_set = 1'b1;
           default: ;                                           // X / Y: scratch.v
         endcase
+        if (is_crc_src) stall = crc_busy;                      // MOV x, CRC: wait for the final value
       end
       // ---------------------------------------------------------------- IRQ
+      // op2[4:3] = 10 ("IRQ CRC"): op2[0] = 0 INIT (op2[2:1] = CRC type), 1 CHECK. Clr / Wait bits are ignored.
       // op2[3] = 1 ("IRQ ERR n"): no flag is touched; pulse software error line op2[1:0]
       // (0 NACK, 1 timeout, 2 framing, 3 addr/arb) to ERR_FLAGS. Clr / Wait bits are ignored.
       3'd6: begin
-        if (op2[3]) sw_err_r[irq_idx] = 1'b1;                    // IRQ ERR n
+        if (is_crc_cmd) stall = crc_busy;                        // IRQ CRC INIT / CHECK: no flag touched
+        else if (op2[3]) sw_err_r[irq_idx] = 1'b1;               // IRQ ERR n
         else if (op1[1]) irq_clr_r[irq_idx] = 1'b1;              // clear
         else if (!op1[0]) irq_set_r[irq_idx] = 1'b1;             // set, no wait
         else begin                                             // set + wait
@@ -401,7 +425,9 @@ module machine #(
   assign dbg_delaying = delaying;
   assign dbg_stalled  = en & ~delaying & stall;   // not gated by tick, so the host can see it
   assign dbg_done     = done & ~restart;
-  assign dbg_tick     = tick;
+  // F-SOC-5: the protocol helper (START/STOP generator, detector dwell, codec) needs its bit clock also while
+  // SM0 is off (load mode) or halted, so it gets the free-running divider tick, not the enable-gated one.
+  assign dbg_tick     = tick_raw;
   assign err_rx_ovf   = done & ~restart & rx_drop_r;
   assign err_tx_unf   = done & ~restart & tx_unf_r;
   assign err_sw       = (done & ~restart) ? sw_err_r : 4'd0;
@@ -431,6 +457,12 @@ module machine #(
   assign crc_tap_n      = cnt_n;
   assign crc_tap_lsb    = tap_out ? out_dir : in_dir;
   assign crc_tap_is_out = tap_out;
+
+  // CRC commands: one pulse, on the cycle the instruction completes
+  assign crc_init  = done & ~restart & is_crc_cmd & ~op2[0];
+  assign crc_prof  = op2[2:1];
+  assign crc_send  = done & ~restart & (op == 3'd5) & (op1 == 3'd7) & is_crc_src;
+  assign crc_check = done & ~restart & is_crc_cmd &  op2[0];
 
   // pin next-state  (mask + shift: one barrel shifter per group, no per-bit loops)
   localparam [NPINS-1:0] ONES = {NPINS{1'b1}};
