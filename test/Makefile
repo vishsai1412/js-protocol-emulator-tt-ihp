@@ -6,11 +6,10 @@ SIM ?= icarus
 FST ?= -fst # Use more efficient FST format
 TOPLEVEL_LANG ?= verilog
 SRC_DIR = $(PWD)/../src
-PROJECT_SOURCES = sync_fifo.v \
-                  apb_master.v \
+PROJECT_SOURCES = apb_master.v \
                   apb_interconnect.v \
                   apb_imem.v \
-                  apb_fifo_bank.v \
+                  apb_fifo_bank_new.v \
                   apb_subsys.v \
                   i2c_detector.v \
                   i2c_collector.v \
@@ -51,6 +50,12 @@ PROJECT_SOURCES = sync_fifo.v \
                   gremlin_chaos.v \
                   gremlin_watch.v \
                   gremlin.v \
+                  rx_frame_gate.v \
+                  eth_rx.v \
+                  usb_line_layer.v \
+                  usb_ls_pkt.v \
+                  usb_ep_buf.v \
+                  trigger_inject.v \
                   chip_top_ctrl.v \
                   pad_overlay.v \
                   emulator_core.v \
@@ -85,6 +90,8 @@ endif
 
 # Allow sharing configuration between design and testbench via `include`:
 COMPILE_ARGS 		+= -I$(SRC_DIR)
+# optional timing GLS: make GATES=yes MY_ARGS="-gspecify -ginterconnect -DSDF_FILE=\\\"x.sdf\\\"" (Icarus >= 13)
+COMPILE_ARGS += $(MY_ARGS)
 
 # Include the testbench sources:
 VERILOG_SOURCES += $(PWD)/tb.v

@@ -1,4 +1,4 @@
-// apb_interconnect.v - address decode + return mux, 1 master -> 17 slave slots + default-error slave
+// apb_interconnect.v - address decode + return mux, 1 master -> 20 slave slots + default-error slave
 // 10-bit word address (1024 words), 4 pages of 256 words (page = paddr[9:8], set by the I2C slave PAGE reg).
 // Word 0xFF of every page is the PAGE register, handled in the I2C slave, never decoded here.
 //
@@ -16,6 +16,9 @@
 //   9    ERR_FLAGS      0x130-0x13F       paddr[9:4] == 0x13
 //  10    ADDR_MATCH     0x140-0x14F       paddr[9:4] == 0x14
 //  11    CLK_REC        0x150-0x15F       paddr[9:4] == 0x15
+//  17    USB LS         0x160-0x17F       paddr[9:5] == 0x0B   (usb_ep_buf.v)
+//  18    ETH RX         0x180-0x18F       paddr[9:4] == 0x18   (eth_rx.v)
+//  19    TRIG+INJECT    0x1C0-0x1CF       paddr[9:4] == 0x1C   (trigger_inject.v)
 //  12    SCOPE          0x200-0x23F       paddr[9:6] == 0x8
 //  13    BLACKBOX       0x240-0x25F       paddr[9:5] == 0x12
 //  14    PROBE          0x260-0x26F       paddr[9:4] == 0x26
@@ -23,7 +26,7 @@
 //   every other address -> decode error (pready=1, pslverr=psel)
 // Slaves see the full paddr. Slot order matches the "Memory Map" sheet of imem_memory_map_v3.xlsx.
 module apb_interconnect #(
-    parameter NS = 17
+    parameter NS = 20
 )(
     /* verilator lint_off UNUSEDSIGNAL */
     input  wire [9:0]        paddr,
@@ -38,7 +41,8 @@ module apb_interconnect #(
     output reg               pslverr
 );
     localparam S_IMEM=0, S_CFG=1, S_FIFO=2, S_IOMAP=3, S_PERSONA=4, S_PROTO=5, S_DEBUG=6, S_CRC=7,
-               S_PARITY=8, S_ERR=9, S_AMATCH=10, S_CLKREC=11, S_SCOPE=12, S_BBOX=13, S_PROBE=14, S_GREM=15, S_TOP=16;
+               S_PARITY=8, S_ERR=9, S_AMATCH=10, S_CLKREC=11, S_SCOPE=12, S_BBOX=13, S_PROBE=14, S_GREM=15, S_TOP=16,
+               S_USB=17, S_ETH=18, S_TRIG=19;
 
     wire [NS-1:0] hit;
     assign hit[S_IMEM]    = (paddr[9:6] == 4'h0);
@@ -58,6 +62,9 @@ module apb_interconnect #(
     assign hit[S_PROBE]   = (paddr[9:4] == 6'h26);
     assign hit[S_GREM]    = (paddr[9:6] == 4'hC);
     assign hit[S_TOP]     = (paddr[9:4] == 6'h0B);
+    assign hit[S_USB]     = (paddr[9:5] == 5'h0B);
+    assign hit[S_ETH]     = (paddr[9:4] == 6'h18);
+    assign hit[S_TRIG]    = (paddr[9:4] == 6'h1C);
 
     assign psel_o = {NS{psel}} & hit;
 

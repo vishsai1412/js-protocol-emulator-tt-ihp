@@ -3,7 +3,7 @@ project:
   title:        "Jane Street Protocol Emulator"      # Project title
   author:       "Jane Street Protocol Emulator team" # Your name
   discord:      ""      # Your discord username, for communication and automatically assigning you a Tapeout role (optional)
-  description:  "Programmable state-machine protocol emulator (UART, SPI, I2C, JTAG and more) controlled over I2C"
+  description:  "Programmable state-machine protocol emulator (UART, SPI, I2C, JTAG, USB LS, 10M RMII RX and more) controlled over I2C"
   language:     "Verilog" # other examples include SystemVerilog, Amaranth, VHDL, etc
   clock_hz:     50000000       # Clock frequency in Hz (or 0 if not applicable)
 
@@ -17,11 +17,10 @@ project:
   # Source files must be in ./src and you must list each source file separately, one per line.
   # Don't forget to also update `PROJECT_SOURCES` in test/Makefile.
   source_files:
-    - "sync_fifo.v"
     - "apb_master.v"
     - "apb_interconnect.v"
     - "apb_imem.v"
-    - "apb_fifo_bank.v"
+    - "apb_fifo_bank_new.v"
     - "apb_subsys.v"
     - "i2c_detector.v"
     - "i2c_collector.v"
@@ -62,6 +61,12 @@ project:
     - "gremlin_chaos.v"
     - "gremlin_watch.v"
     - "gremlin.v"
+    - "rx_frame_gate.v"
+    - "eth_rx.v"
+    - "usb_line_layer.v"
+    - "usb_ls_pkt.v"
+    - "usb_ep_buf.v"
+    - "trigger_inject.v"
     - "chip_top_ctrl.v"
     - "pad_overlay.v"
     - "emulator_core.v"
@@ -75,9 +80,9 @@ pinout:
   ui[1]: "PIN1 (logical pin 1, programmable input)"
   ui[2]: "PIN2 (logical pin 2, programmable input)"
   ui[3]: "PIN3 (logical pin 3, programmable input)"
-  ui[4]: "PIN4 (logical pin 4, programmable input)"
-  ui[5]: "PIN5 (logical pin 5, programmable input)"
-  ui[6]: "PIN6 (logical pin 6, programmable input)"
+  ui[4]: "PIN4 (logical pin 4, programmable input / RMII RXD0)"
+  ui[5]: "PIN5 (logical pin 5, programmable input / RMII RXD1)"
+  ui[6]: "PIN6 (logical pin 6, programmable input / RMII CRS_DV)"
   ui[7]: "SCL (host I2C clock)"
 
   # Outputs
@@ -96,8 +101,8 @@ pinout:
   uio[2]: "PIN16 (logical pin 16, programmable bidirectional)"
   uio[3]: "PIN17 (logical pin 17, programmable bidirectional)"
   uio[4]: "PIN18 (logical pin 18, programmable bidirectional)"
-  uio[5]: "PIN19 (logical pin 19, programmable bidirectional)"
-  uio[6]: "PIN20 (logical pin 20, programmable bidirectional)"
+  uio[5]: "PIN19 (logical pin 19, programmable bidirectional / USB D+)"
+  uio[6]: "PIN20 (logical pin 20, programmable bidirectional / USB D-)"
   uio[7]: "SDA (host I2C data, open drain)"
 
 # Do not change!

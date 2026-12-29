@@ -1,15 +1,16 @@
-// emulator_core.v - JS Version 5 chip core: every block of the block diagram, connected.
+// emulator_core.v - JS Version 6 chip core: every block of the block diagram, connected.
 //
-//   I2C slave (PAGE reg) -> apb_subsys [APB master + 17-slot interconnect +
+//   I2C slave (PAGE reg) -> apb_subsys [APB master + 20-slot interconnect +
 //        IMEM, LOAD, CFG+IRQ, FIFO, IO map, PERSONA, CRC, PARITY, ERR_FLAGS, CLK_REC]
 //   ext slots attached here:
 //        5 PROTO_HELPER 0x0C0   6 SM_DEBUG 0x0E0   10 ADDR_MATCH 0x140   12 SCOPE 0x200
 //       13 BLACKBOX 0x240      14 PROBE 0x260     15 GREMLIN 0x300      16 TOP_CTRL 0x0B0
+//       17 USB LS 0x160        18 ETH RX 0x180    19 TRIG+INJECT 0x1C0
 //   SM0 (pio/machine), pad_overlay (GREMLIN drive + CHAOS pin faults).
 //
 // Not the Tiny Tapeout top: tt_um_js_protocol_emulator.v maps these ports onto ui/uo/uio.
 //
-// Sideband wiring (see docs/INTEGRATION.md for the full list):
+// Sideband wiring (see docs/INTEGRATION_V6.md):
 //   SM_DEBUG gates SM0 enable, injects EXEC (ORed with CFG INSTR 0x066), sees PC/regs/done.
 //   ERR_FLAGS bb_trig -> BLACKBOX freeze, SCOPE ext trigger, SM_DEBUG halt-on-err, GREMLIN SWEEP.
 //   ADDR_MATCH wake -> sets SM IRQ flag (TOP_CTRL.RXPATH, default 3); SM "WAIT 1 IRQ 3" sleeps on it,
@@ -18,8 +19,13 @@
 //                    det_hit[0]/[1] = frame start/stop for ADDR_MATCH, stuff err -> ERR bit 5,
 //                    parity err -> ERR bit 0, own parity_unit instance.
 //   GREMLIN: SWEEP overrides SM clkdiv, CHAOS flips the next TX/RX/SM-input/CRC-tap word, WATCH -> ERR bit 6.
+//   USB: pins 19/20 <-> usb_line_layer <-> usb_ls_pkt <-> usb_ep_buf (slot 17); monitor bytes -> FIFO bank.
+//   Ethernet RX: pins 4-6 -> eth_rx (slot 18) -> ADDR_MATCH MAC filter, CRC engine (CRC-32), FIFO bank.
+//   TRIGGER+INJECT: SCOPE pin trigger | ADDR_MATCH match | ERR trigger | USB event | Ethernet SOF -> CHAOS fire.
+//   SM0 CRC commands (IRQ CRC INIT / CHECK, MOV OSR, CRC) <-> CRC engine, unless Ethernet owns it.
 //   ERR sources: 2 NACK / 4 framing = SM "IRQ ERR n"; 3 timeout = IRQ ERR 1 | TOP_CTRL stall watchdog;
-//                7 = clk_rec lock detector; 8/9 = SM RX overflow / TX underflow; 10 = arbitration compare | IRQ ERR 3.
+//                7 = clk_rec lock detector; 8/9 = SM RX overflow / TX underflow; 10 = arbitration compare | IRQ ERR 3;
+//                5 also USB stuffing; 8 also USB monitor overflow; 12 USB PID; 13 USB CRC; 14 Ethernet bad frame; 15 Ethernet frame dropped.
 `default_nettype none
 module emulator_core #(
     parameter [6:0] I2C_ADDR = 7'h42
@@ -88,16 +94,17 @@ module emulator_core #(
     wire [9:0]  x_paddr;
     wire        x_penable, x_pwrite;
     wire [15:0] x_pwdata;
-    wire [16:0] x_psel;
+    wire [19:0] x_psel;
 
     // ext slave returns
-    wire [15:0] prd_ph, prd_dbg, prd_am, prd_scope, prd_bb, prd_probe, prd_grem, prd_top;
-    wire        perr_ph, perr_dbg, perr_am, perr_scope, perr_bb, perr_probe, perr_grem, perr_top;
-    wire        prdy_ph, prdy_dbg, prdy_am, prdy_scope, prdy_bb, prdy_probe, prdy_grem, prdy_top;
+    wire [15:0] prd_ph, prd_dbg, prd_am, prd_scope, prd_bb, prd_probe, prd_grem, prd_top, prd_usb, prd_eth, prd_trig;
+    wire        perr_ph, perr_dbg, perr_am, perr_scope, perr_bb, perr_probe, perr_grem, perr_top, perr_usb, perr_eth, perr_trig;
+    wire        prdy_ph, prdy_dbg, prdy_am, prdy_scope, prdy_bb, prdy_probe, prdy_grem, prdy_top, prdy_usb, prdy_eth, prdy_trig;
 
     // TOP_CTRL config
     wire [4:0]  ph_pin_a, ph_pin_b;
     wire        ph_own_a, ph_own_b, ph_sm_stall_en, ph_codec_path, am_src_helper, ph_rxtick_sm, wake_en;
+    wire        am_src_clk;                     // F-SOC-6: ADDR_MATCH samples pin A on rising edges of pin B
     wire [1:0]  wake_flag;
 
     // protocol helper
@@ -111,8 +118,8 @@ module emulator_core #(
     // debug / observe
     wire        dbg_sm_en, dbg_irq, dbg_exec_vld;
     wire [15:0] dbg_exec_data;
-    wire        am_wake, am_irq;
-    wire        scope_done;
+    wire        am_wake, am_irq, am_match;
+    wire        scope_done, scope_trig;
     wire [15:0] scope_snap;
     wire        bb_scope_lock;
     wire        probe_irq;
@@ -124,6 +131,45 @@ module emulator_core #(
     wire [15:0] g_flip_mask, g_sweep_clkdiv;
     wire [3:0]  g_tgt_event;
     wire        g_sweep_en, g_watch_viol;
+    // TRIGGER+INJECT (slot 19) -> CHAOS one-shot
+    wire        trig_chaos_fire, g_fire_taken, trig_event, trig_done;
+
+    // SM0 <-> CRC engine
+    wire        sm_crc_init, sm_crc_check, sm_crc_send, crc_busy;
+    wire [1:0]  sm_crc_prof;
+    wire [31:0] crc_result;
+
+    // USB LS device (slot 17)
+    wire        usb_dp, usb_dm, usb_oe;
+    wire        usb_en, usb_mon_mode, usb_ep0_out_rdy, usb_ep0_in_rdy, usb_ep1_in_rdy;
+    wire [6:0]  usb_dev_addr;
+    wire [3:0]  usb_ep0_in_len, usb_ep1_in_len;
+    wire [1:0]  usb_ep_stall;
+    wire        usb_bit_tick, usb_rx_active, usb_rx_bit_vld, usb_rx_bit, usb_rx_eop, usb_rx_err;
+    wire [1:0]  usb_ln_state;
+    wire        usb_tx_en, usb_tx_bit, usb_tx_take, usb_tx_busy;
+    wire        usb_buf_ep, usb_buf_we;
+    wire [2:0]  usb_buf_addr;
+    wire [7:0]  usb_buf_wdata, usb_buf_rdata;
+    wire        usb_ev_setup, usb_ev_out, usb_ev_nak, usb_ev_bus_reset, usb_ev_suspend, usb_ev_resume, usb_ev_keepalive;
+    wire [3:0]  usb_rx_len;
+    wire [1:0]  usb_ev_in_ack;
+    wire        usb_err_crc, usb_err_pid, usb_err_to, usb_suspended;
+    wire [2:0]  usb_toggles;
+    wire        usb_pkt_byte_vld, usb_pkt_end, usb_pkt_ok;
+    wire [7:0]  usb_pkt_byte;
+    wire [3:0]  usb_pkt_pid;
+    wire        usb_irq_pkt, usb_irq_susp, usb_ev_sel;
+    wire        usb_err_stuff_f, usb_err_pid_f, usb_err_crc_f;   // -> ERR bits 5, 12, 13
+
+    // Ethernet RX (slot 18)
+    wire [2:0]  rmii_rx;
+    wire        eth_sof, eth_eof, eth_bit_vld, eth_bit, eth_accept;
+    wire        eth_crc_own, eth_crc_init, eth_crc_check, eth_byte_vld;
+    wire [7:0]  eth_byte;
+    wire        eth_fifo_vld, eth_fifo_sof, eth_fifo_eof;
+    wire        eth_irq, eth_err, eth_drop_err;
+    wire        usb_fifo_ovf;
 
     // ==================================================================
     // SM0 side glue (debug gating, EXEC mux, SWEEP, CHAOS data flips, wake)
@@ -137,13 +183,15 @@ module emulator_core #(
             if (sm_tx_pop)   flip_pend[0] <= 1'b0;
             if (sm_rx_push)  flip_pend[1] <= 1'b0;
             if (tap_in_done) flip_pend[2] <= 1'b0;
-            if (crc_tap_vld) flip_pend[3] <= 1'b0;
+            if (eth_crc_own ? eth_byte_vld : crc_tap_vld) flip_pend[3] <= 1'b0;
             if (g_chaos_event) flip_pend <= flip_pend | g_tgt_event;
         end
     end
     wire [15:0] sm_tx_data       = fifo_tx_data ^ (flip_pend[0] ? g_flip_mask : 16'd0);
     wire [15:0] sm_rx_data_fifo  = sm_rx_data   ^ (flip_pend[1] ? g_flip_mask : 16'd0);
-    wire [15:0] crc_tap_data_eff = crc_tap_data ^ (flip_pend[3] ? g_flip_mask : 16'd0);
+    wire [15:0] crc_tap_data_eff = crc_tap_data ^ ((flip_pend[3] & ~eth_crc_own) ? g_flip_mask : 16'd0);
+    // the CRC target also works on Ethernet bytes; the 16-bit one-hot mask is folded so it always hits the byte
+    wire [7:0]  eth_tap_byte     = eth_byte ^ (flip_pend[3] ? (g_flip_mask[15:8] | g_flip_mask[7:0]) : 8'd0);
     wire [31:0] sm_flip_sh       = {16'd0, g_flip_mask} << sm_pin0[4:0];    // aligned to in_base
     wire [20:0] sm_pins_in       = pins_in ^ (flip_pend[2] ? sm_flip_sh[20:0] : 21'd0);
 
@@ -244,7 +292,7 @@ module emulator_core #(
 
     wire [10:2] err_ext = {arb_lost | sm_err_sw[3],   // [10] addr/arb: compare, or IRQ ERR 3
                            sm_tx_unf,        // [9] TX underflow: non-blocking PULL on empty TX FIFO
-                           sm_rx_ovf | vrx_ovr,  // [8] RX overflow: non-blocking PUSH dropped data, or helper RX bit overrun
+                           sm_rx_ovf | vrx_ovr | usb_fifo_ovf,  // [8] RX overflow: non-blocking PUSH dropped data, helper RX bit overrun, USB monitor bytes lost
                            crec_unlock,      // [7] DPLL unlock: clock recovery lock detector
                            g_watch_viol,     // [6] WATCH timing violation
                            ph_err_stuff,     // [5] bit-stuffing error
@@ -252,7 +300,8 @@ module emulator_core #(
                            sm_err_sw[1] | wdog_timeout,   // [3] timeout: IRQ ERR 1 or stall watchdog
                            sm_err_sw[0]};                 // [2] NACK: IRQ ERR 0
     wire err_pulse_any = parity_err_set | crc_err_set | ph_err_parity | ph_err_stuff | g_watch_viol |
-                         sm_rx_ovf | vrx_ovr | sm_tx_unf | (|sm_err_sw) | crec_unlock | wdog_timeout | arb_lost;
+                         sm_rx_ovf | vrx_ovr | sm_tx_unf | (|sm_err_sw) | crec_unlock | wdog_timeout | arb_lost |
+                         usb_err_stuff_f | usb_err_pid_f | usb_err_crc_f | eth_err | eth_drop_err | usb_fifo_ovf;
 
     // ==================================================================
     // APB subsystem (in-house slots 0-4, 7, 8, 9, 11)
@@ -272,31 +321,44 @@ module emulator_core #(
         .sm_isr(sm_isr), .sm_osr(sm_osr), .sm_shiftcnt(sm_shiftcnt),
         .sm_stalled_delaying(sm_sd),
         .irq_set(irq_set_all), .irq_clr(sm_irq_clr), .irq_flags(irq_flags), .irq_out(irq_out),
-        .ext_irq({am_irq | probe_irq | scope_done, dbg_irq | bus_err_irq}),   // [0] ERR (ORed inside) | SM_DEBUG | BUS_ERR, [1] ADDR_MATCH | PROBE | SCOPE
+        .ext_irq({eth_irq,                                        // [4] Ethernet RX frame    (IRQ_OUT bit 13)
+                  usb_irq_susp,                                   // [3] USB suspend / resume (bit 12)
+                  usb_irq_pkt,                                    // [2] USB packet event     (bit 11)
+                  am_irq | probe_irq | scope_done | trig_done,    // [1] ADDR_MATCH | PROBE | SCOPE | TRIGGER (bit 10)
+                  dbg_irq | bus_err_irq}),                        // [0] ERR (ORed inside) | SM_DEBUG | BUS_ERR (bit 9)
         .fetch_addr(fetch_addr), .fetch_data(fetch_data),
         .sm_tx_pop(sm_tx_pop), .sm_tx_data(fifo_tx_data), .sm_tx_empty(sm_tx_empty),
         .sm_rx_push(sm_rx_push), .sm_rx_data(sm_rx_data_fifo), .sm_rx_full(sm_rx_full),
         .sm_pins_out(sm_out_eff), .sm_pins_dir(sm_dir_eff), .pins_in(pins_in),
         .crc_tap_vld(crc_tap_vld), .crc_tap_data(crc_tap_data_eff), .crc_tap_n(crc_tap_n),
         .crc_tap_lsb(crc_tap_lsb), .crc_tap_is_out(crc_tap_is_out),
+        .sm_crc_init(sm_crc_init), .sm_crc_prof(sm_crc_prof), .sm_crc_check(sm_crc_check), .sm_crc_send(sm_crc_send),
+        .crc_result(crc_result), .crc_busy(crc_busy),
         .crc_err_set(crc_err_set),
+        .eth_crc_own(eth_crc_own), .eth_crc_init(eth_crc_init), .eth_crc_check(eth_crc_check),
+        .eth_tap_vld(eth_byte_vld), .eth_tap_byte(eth_tap_byte),
         .parity_err_set(parity_err_set), .parity_bit_o(parity_bit),
         .ph_parity_err(ph_err_parity),
         .err_clear(bb_clear_err), .bus_blocked(bus_blocked),
+        .usb_stuff_err(usb_err_stuff_f), .usb_pid_err(usb_err_pid_f), .usb_crc_err(usb_err_crc_f),
+        .eth_crc_err(eth_err), .eth_drop_err(eth_drop_err), .usb_fifo_ovf(usb_fifo_ovf),
         .err_ext(err_ext), .err_irq(err_irq), .err_bb_trig(err_bb_trig), .err_bb_vec(err_bb_vec),
         .probe_sel(probe_sel), .probe_in(probe_in),
         .pad_in(map_in), .pad_out(map_out), .pad_io_in(map_io_in),
         .pad_io_out(map_io_out), .pad_io_oe(map_io_oe),
+        .usb_dp(usb_dp), .usb_dm(usb_dm), .usb_oe(usb_oe), .rmii_rx(rmii_rx),
+        .usb_mon_vld(usb_pkt_byte_vld), .usb_mon_byte(usb_pkt_byte), .usb_mon_end(usb_pkt_end),
+        .eth_rx_vld(eth_fifo_vld), .eth_rx_byte(eth_byte), .eth_rx_sof(eth_fifo_sof), .eth_rx_eof(eth_fifo_eof),
         .crec_rx(crec_rx), .crec_idle(1'b0),
         .crec_data(crec_data), .crec_valid(crec_valid), .crec_edge(crec_edge), .crec_unlock(crec_unlock),
         .persona_done(),
         .ext_paddr(x_paddr), .ext_penable(x_penable), .ext_pwrite(x_pwrite), .ext_pwdata(x_pwdata),
         .ext_psel(x_psel),
-        // slot order 16..0; slots 0-4, 7, 8, 9, 11 are served inside apb_subsys (values here unused)
-        //            16        15        14         13      12         11     10      9      8      7      6        5       4      3      2      1      0
-        .ext_prdata ({prd_top,  prd_grem, prd_probe, prd_bb, prd_scope, 16'h0, prd_am, 16'h0, 16'h0, 16'h0, prd_dbg, prd_ph, 16'h0, 16'h0, 16'h0, 16'h0, 16'h0}),
-        .ext_pready ({prdy_top, prdy_grem,prdy_probe,prdy_bb,prdy_scope,1'b1,  prdy_am,1'b1,  1'b1,  1'b1,  prdy_dbg,prdy_ph,1'b1,  1'b1,  1'b1,  1'b1,  1'b1 }),
-        .ext_pslverr({perr_top, perr_grem,perr_probe,perr_bb,perr_scope,1'b1,  perr_am,1'b1,  1'b1,  1'b1,  perr_dbg,perr_ph,1'b1,  1'b1,  1'b1,  1'b1,  1'b1 }),
+        // slot order 19..0; slots 0-4, 7, 8, 9, 11 are served inside apb_subsys (values here unused)
+        //            19         18        17        16        15        14         13      12         11     10      9      8      7      6        5       4      3      2      1      0
+        .ext_prdata ({prd_trig,  prd_eth,  prd_usb,  prd_top,  prd_grem, prd_probe, prd_bb, prd_scope, 16'h0, prd_am, 16'h0, 16'h0, 16'h0, prd_dbg, prd_ph, 16'h0, 16'h0, 16'h0, 16'h0, 16'h0}),
+        .ext_pready ({prdy_trig, prdy_eth, prdy_usb, prdy_top, prdy_grem,prdy_probe,prdy_bb,prdy_scope,1'b1,  prdy_am,1'b1,  1'b1,  1'b1,  prdy_dbg,prdy_ph,1'b1,  1'b1,  1'b1,  1'b1,  1'b1 }),
+        .ext_pslverr({perr_trig, perr_eth, perr_usb, perr_top, perr_grem,perr_probe,perr_bb,perr_scope,1'b1,  perr_am,1'b1,  1'b1,  1'b1,  perr_dbg,perr_ph,1'b1,  1'b1,  1'b1,  1'b1,  1'b1 }),
         .fifo_stat(fifo_stat));
 
     // ==================================================================
@@ -318,7 +380,9 @@ module emulator_core #(
         .sm_instr_done(sm_instr_done), .sm_tick(sm_tick),
         .sm_rx_ovf(sm_rx_ovf), .sm_tx_unf(sm_tx_unf), .sm_err_sw(sm_err_sw),
         .crc_tap_vld(crc_tap_vld), .crc_tap_data(crc_tap_data), .crc_tap_n(crc_tap_n),
-        .crc_tap_lsb(crc_tap_lsb), .crc_tap_is_out(crc_tap_is_out));
+        .crc_tap_lsb(crc_tap_lsb), .crc_tap_is_out(crc_tap_is_out),
+        .crc_init(sm_crc_init), .crc_prof(sm_crc_prof), .crc_check(sm_crc_check), .crc_send(sm_crc_send),
+        .crc_result(crc_result), .crc_busy(crc_busy));
 
     // ==================================================================
     // Slot 5: PROTOCOL HELPER (0x0C0-0x0DF)
@@ -355,6 +419,14 @@ module emulator_core #(
         .sm_x(sm_x), .sm_y(sm_y), .sm_isr(sm_isr), .sm_osr(sm_osr), .sm_shiftcnt(sm_shiftcnt),
         .sm_stalled_delaying({sm_sd[0], sm_sd[1]}));                 // sm_debug wants {delaying, stalled}
 
+    // F-SOC-6: clocked-bus bit source for ADDR_MATCH (I2C / SPI address sniffing). ph_a_in / ph_b_in are
+    // already through the IO map 2-FF synchroniser with equal depth; data is stable around the clock edge.
+    reg  am_b_q;
+    always @(posedge clk or negedge rst_n)
+        if (!rst_n) am_b_q <= 1'b1;
+        else        am_b_q <= ph_b_in;
+    wire am_clk_rise = ph_b_in & ~am_b_q;
+
     // ==================================================================
     // Slot 10: ADDR_MATCH (0x140-0x14F)
     // ==================================================================
@@ -363,9 +435,11 @@ module emulator_core #(
         .psel(x_psel[10]), .penable(x_penable), .pwrite(x_pwrite), .paddr(x_paddr), .pwdata(x_pwdata),
         .prdata(prd_am), .pready(prdy_am), .pslverr(perr_am),
         .frame_start(ph_det_hit[0]), .frame_stop(ph_det_hit[1]),
-        .rx_valid(am_src_helper ? ph_rx_vld : crec_valid),
-        .rx_bit  (am_src_helper ? ph_rx_bit : crec_data),
-        .sm_wake_ack(wake_ack), .wake_out(am_wake), .irq_out(am_irq));
+        .rx_valid(am_src_clk ? am_clk_rise : am_src_helper ? ph_rx_vld : crec_valid),
+        .rx_bit  (am_src_clk ? ph_a_in     : am_src_helper ? ph_rx_bit : crec_data),
+        .eth_frame_start(eth_sof), .eth_frame_stop(eth_eof),
+        .eth_rx_valid(eth_bit_vld), .eth_rx_bit(eth_bit), .eth_accept(eth_accept),
+        .sm_wake_ack(wake_ack), .wake_out(am_wake), .irq_out(am_irq), .match_pulse(am_match));
 
     // ==================================================================
     // Slot 12: SCOPE (0x200-0x23F) - sees the final pad values (after GREMLIN overlay)
@@ -375,8 +449,9 @@ module emulator_core #(
         .clk(clk), .rst_n(rst_n),
         .paddr(x_paddr), .psel(x_psel[12]), .penable(x_penable), .pwrite(x_pwrite), .pwdata(x_pwdata),
         .prdata(prd_scope), .pready(prdy_scope), .pslverr(perr_scope),
-        .pins_in(pins_in), .gpio_out(gpio_out_final), .ext_trig(err_bb_trig),
-        .scope_done(scope_done), .snap_o(scope_snap));
+        .pins_in(pins_in), .gpio_out(gpio_out_final),
+        .ext_trig(err_bb_trig | trig_event),                     // TRIG.EXT_EN: an error, or the armed trigger event
+        .scope_done(scope_done), .scope_trig(scope_trig), .snap_o(scope_snap));
 
     // ==================================================================
     // Slot 13: BLACKBOX (0x240-0x25F)
@@ -410,12 +485,95 @@ module emulator_core #(
         .paddr(x_paddr), .psel(x_psel[15]), .penable(x_penable), .pwrite(x_pwrite), .pwdata(x_pwdata),
         .prdata(prd_grem), .pready(prdy_grem), .pslverr(perr_grem),
         .pins_in(pins_in), .ext_err_pulse(err_pulse_any),
+        .chaos_fire(trig_chaos_fire), .chaos_fire_taken(g_fire_taken),
         .drv_en(g_drv_en), .drv_sel(g_drv_sel), .drv_val(g_drv_val),
         .chaos_pin_active(g_chaos_pin_active), .chaos_pin_sel(g_chaos_pin_sel),
         .chaos_pin_kind(g_chaos_pin_kind), .chaos_pin_side(g_chaos_pin_side),
         .chaos_event(g_chaos_event), .chaos_flip_mask(g_flip_mask), .chaos_tgt_event(g_tgt_event),
         .sweep_clkdiv_en(g_sweep_en), .sweep_clkdiv_val(g_sweep_clkdiv),
         .irq_sweep_done(), .irq_watch_viol(g_watch_viol));
+
+    // ==================================================================
+    // Slot 17: USB LS DEVICE (0x160-0x17F): line layer <-> packet + protocol <-> endpoint buffers / registers
+    //   D+ = pin 19, D- = pin 20, through the IO map synchroniser. The line layer always listens; it can
+    //   only drive the pads when IO map OWNER.USB_EN and PINMAP EN of pins 19 and 20 are set.
+    // ==================================================================
+    usb_line_layer u_usb_line (
+        .clk(clk), .rst_n(rst_n), .usb_en(usb_en),
+        .dp_in(pins_in[19]), .dm_in(pins_in[20]),
+        .tx_en(usb_tx_en), .tx_bit(usb_tx_bit),
+        .dp_out(usb_dp), .dm_out(usb_dm), .tx_oe(usb_oe),
+        .tx_take(usb_tx_take), .tx_busy(usb_tx_busy),
+        .bit_tick(usb_bit_tick), .ln_state(usb_ln_state),
+        .rx_active(usb_rx_active), .rx_bit_vld(usb_rx_bit_vld), .rx_bit(usb_rx_bit),
+        .rx_eop(usb_rx_eop), .rx_err(usb_rx_err));
+
+    usb_ls_pkt u_usb_pkt (
+        .clk(clk), .rst_n(rst_n),
+        .usb_en(usb_en), .mon_mode(usb_mon_mode), .dev_addr(usb_dev_addr),
+        .ep0_out_rdy(usb_ep0_out_rdy), .ep0_in_rdy(usb_ep0_in_rdy), .ep0_in_len(usb_ep0_in_len),
+        .ep1_in_rdy(usb_ep1_in_rdy), .ep1_in_len(usb_ep1_in_len), .ep_stall(usb_ep_stall),
+        .bit_tick(usb_bit_tick), .ln_state(usb_ln_state),
+        .rx_active(usb_rx_active), .rx_bit_vld(usb_rx_bit_vld), .rx_bit(usb_rx_bit),
+        .rx_eop(usb_rx_eop), .rx_err(usb_rx_err),
+        .tx_en(usb_tx_en), .tx_bit(usb_tx_bit), .tx_take(usb_tx_take), .tx_busy(usb_tx_busy),
+        .buf_ep(usb_buf_ep), .buf_addr(usb_buf_addr), .buf_we(usb_buf_we),
+        .buf_wdata(usb_buf_wdata), .buf_rdata(usb_buf_rdata),
+        .ev_setup(usb_ev_setup), .ev_out(usb_ev_out), .rx_len(usb_rx_len), .ev_in_ack(usb_ev_in_ack),
+        .ev_nak(usb_ev_nak), .ev_bus_reset(usb_ev_bus_reset), .ev_suspend(usb_ev_suspend),
+        .ev_resume(usb_ev_resume), .ev_keepalive(usb_ev_keepalive),
+        .err_crc(usb_err_crc), .err_pid(usb_err_pid), .err_to(usb_err_to),
+        .suspended(usb_suspended), .toggles(usb_toggles),
+        .pkt_byte_vld(usb_pkt_byte_vld), .pkt_byte(usb_pkt_byte),
+        .pkt_end(usb_pkt_end), .pkt_ok(usb_pkt_ok), .pkt_pid(usb_pkt_pid));
+
+    usb_ep_buf u_usb_ep (
+        .clk(clk), .rst_n(rst_n),
+        .paddr(x_paddr), .psel(x_psel[17]), .penable(x_penable), .pwrite(x_pwrite), .pwdata(x_pwdata),
+        .prdata(prd_usb), .pready(prdy_usb), .pslverr(perr_usb),
+        .usb_en(usb_en), .mon_mode(usb_mon_mode), .dev_addr(usb_dev_addr),
+        .ep0_out_rdy(usb_ep0_out_rdy), .ep0_in_rdy(usb_ep0_in_rdy), .ep0_in_len(usb_ep0_in_len),
+        .ep1_in_rdy(usb_ep1_in_rdy), .ep1_in_len(usb_ep1_in_len), .ep_stall(usb_ep_stall),
+        .buf_ep(usb_buf_ep), .buf_addr(usb_buf_addr), .buf_we(usb_buf_we),
+        .buf_wdata(usb_buf_wdata), .buf_rdata(usb_buf_rdata),
+        .ln_state(usb_ln_state), .rx_active(usb_rx_active), .tx_busy(usb_tx_busy), .rx_err(usb_rx_err),
+        .ev_setup(usb_ev_setup), .ev_out(usb_ev_out), .rx_len(usb_rx_len), .ev_in_ack(usb_ev_in_ack),
+        .ev_nak(usb_ev_nak), .ev_bus_reset(usb_ev_bus_reset), .ev_suspend(usb_ev_suspend),
+        .ev_resume(usb_ev_resume), .ev_keepalive(usb_ev_keepalive),
+        .err_crc(usb_err_crc), .err_pid(usb_err_pid), .err_to(usb_err_to),
+        .suspended(usb_suspended), .toggles(usb_toggles),
+        .pkt_end(usb_pkt_end), .pkt_ok(usb_pkt_ok), .pkt_pid(usb_pkt_pid),
+        .irq_pkt(usb_irq_pkt), .irq_susp(usb_irq_susp), .ev_sel_o(usb_ev_sel),
+        .err_stuff_o(usb_err_stuff_f), .err_pid_o(usb_err_pid_f), .err_crc_o(usb_err_crc_f));
+
+    // ==================================================================
+    // Slot 18: ETHERNET RX (0x180-0x18F): RMII 10 Mbit, CRS_DV = pin 4, RXD0 = pin 5, RXD1 = pin 6
+    // ==================================================================
+    eth_rx u_eth (
+        .clk(clk), .rst_n(rst_n),
+        .paddr(x_paddr), .psel(x_psel[18]), .penable(x_penable), .pwrite(x_pwrite), .pwdata(x_pwdata),
+        .prdata(prd_eth), .pready(prdy_eth), .pslverr(perr_eth),
+        .rmii_rx(rmii_rx),
+        .am_sof(eth_sof), .am_eof(eth_eof), .am_bit_vld(eth_bit_vld), .am_bit(eth_bit), .am_accept(eth_accept),
+        .crc_own(eth_crc_own), .crc_init(eth_crc_init), .crc_check(eth_crc_check),
+        .byte_vld(eth_byte_vld), .byte_o(eth_byte), .crc_bad(crc_err_set),
+        .fifo_vld(eth_fifo_vld), .fifo_sof(eth_fifo_sof), .fifo_eof(eth_fifo_eof),
+        .irq_o(eth_irq), .err_o(eth_err));
+
+    // ==================================================================
+    // Slot 19: TRIGGER + INJECT (0x1C0-0x1CF) -> CHAOS one-shot
+    // ==================================================================
+    trigger_inject #(.BASE(6'h1C)) u_trig (
+        .clk(clk), .rst_n(rst_n),
+        .paddr(x_paddr), .psel(x_psel[19]), .penable(x_penable), .pwrite(x_pwrite), .pwdata(x_pwdata),
+        .prdata(prd_trig), .pready(prdy_trig), .pslverr(perr_trig),
+        .src_scope(scope_trig),          // SCOPE pin edge / pattern (SCOPE itself need not be armed)
+        .src_addr(am_match),             // one pulse per ADDR_MATCH match (wake stays high until acknowledged)
+        .src_err(err_bb_trig),           // ERR flags enabled in ERR_BB_MASK
+        .src_usb(usb_ev_sel),            // USB events enabled in USB_IRQ_EN
+        .src_eth(eth_sof),               // SFD of any Ethernet frame, before the MAC filter
+        .chaos_fire(trig_chaos_fire), .chaos_fire_taken(g_fire_taken),
+        .trig_event(trig_event), .trig_done(trig_done));
 
     // host bus error cause: remember whether the run-mode gate stopped the current transfer
     reg  blk_q;
@@ -432,7 +590,7 @@ module emulator_core #(
         .prdata(prd_top), .pready(prdy_top), .pslverr(perr_top),
         .ph_pin_a(ph_pin_a), .ph_pin_b(ph_pin_b), .ph_own_a(ph_own_a), .ph_own_b(ph_own_b),
         .ph_sm_stall_en(ph_sm_stall_en), .ph_codec_path(ph_codec_path),
-        .am_src_helper(am_src_helper), .ph_rxtick_sm(ph_rxtick_sm),
+        .am_src_helper(am_src_helper), .am_src_clk(am_src_clk), .ph_rxtick_sm(ph_rxtick_sm),
         .wake_flag(wake_flag), .wake_en(wake_en), .crec_src_pin_a(crec_src_pin_a),
         .rx_gate_en(rx_gate_en), .rx_quiet_n(rx_quiet_n),
         .arb_data_pin(arb_data_pin), .arb_clk_pin(arb_clk_pin), .arb_en(arb_en), .arb_src_crec(arb_src_crec),

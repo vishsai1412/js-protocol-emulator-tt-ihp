@@ -10,7 +10,7 @@
   (the GDS flow uses CLOCK_PERIOD from src/config.json)
 
 The design RTL, verification environment and history live in the team repo; `src/` here is a flat copy
-of `rtl/` with all four SoC fixes applied.
+of `rtl/` with all SoC fixes applied (v5 fixes 1-4, v6 F-SOC-5/6).
 
 ---
 

@@ -24,6 +24,9 @@
 //                             are delivered, so an idle line produces no bits and no stuff errors.
 //                      [10:7] QUIET_N: samples without an edge that end a packet (0 = off)   7
 //                             (USB / NRZI + stuff-after-6: 7)
+//                      [11]   AM_CLK (F-SOC-6): ADDR_MATCH takes one bit per rising edge of helper   0
+//                             pin B, the value of pin A (clocked buses: I2C SDA/SCL, SPI MOSI/SCK
+//                             mode 0). Overrides [0].
 //   0x2  STATUS   RO   [3:0] CHAOS data flip pending {crc, sm, rx, tx}, [4] wake_out,
 //                      [5] helper tx_stall, [6] GREMLIN drive active, [7] CHAOS pin fault active,
 //                      [8] BLACKBOX scope_lock, [9] SM0 enabled (after SM_DEBUG gating)
@@ -70,6 +73,7 @@ module chip_top_ctrl (
     output wire        ph_sm_stall_en,
     output wire        ph_codec_path,
     output wire        am_src_helper,
+    output wire        am_src_clk,
     output wire        ph_rxtick_sm,
     output wire [1:0]  wake_flag,
     output wire        wake_en,
@@ -94,7 +98,7 @@ module chip_top_ctrl (
     input  wire [15:0] status_i
 );
     reg [13:0] ph_pins;
-    reg [10:0] rxpath;
+    reg [11:0] rxpath;
     reg [15:0] wd_limit;
     reg [4:0]  wd_ctrl;
     reg [11:0] arb_cfg;
@@ -111,13 +115,13 @@ module chip_top_ctrl (
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             ph_pins  <= {4'b0000, 5'd15, 5'd14};
-            rxpath   <= 11'b0111_0_0_1_11_0_0;
+            rxpath   <= 12'b0_0111_0_0_1_11_0_0;
             wd_limit <= 16'hFFFF;
             wd_ctrl  <= 5'd0;
             arb_cfg  <= 12'd0;
         end else if (wr) begin
             if (off == 4'h0) ph_pins  <= pwdata[13:0];
-            if (off == 4'h1) rxpath   <= pwdata[10:0];
+            if (off == 4'h1) rxpath   <= pwdata[11:0];
             if (off == 4'h4) wd_limit <= pwdata;
             if (off == 4'h5) wd_ctrl  <= pwdata[4:0];
             if (off == 4'h6) arb_cfg  <= pwdata[11:0];
@@ -172,7 +176,7 @@ module chip_top_ctrl (
     always @(*) begin
         case (off)
             4'h0:    prdata = {2'b00, ph_pins};
-            4'h1:    prdata = {5'd0, rxpath};
+            4'h1:    prdata = {4'd0, rxpath};
             4'h2:    prdata = {status_i[15:11], wd_fired, status_i[9:0]};
             4'h3:    prdata = 16'h4A35;
             4'h4:    prdata = wd_limit;
@@ -200,6 +204,7 @@ module chip_top_ctrl (
     assign crec_src_pin_a = rxpath[5];
     assign rx_gate_en     = rxpath[6];
     assign rx_quiet_n     = rxpath[10:7];
+    assign am_src_clk     = rxpath[11];
     assign arb_data_pin   = arb_cfg[4:0];
     assign arb_clk_pin    = arb_cfg[9:5];
     assign arb_en         = arb_cfg[10];

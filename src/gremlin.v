@@ -14,6 +14,9 @@ module gremlin #(parameter NPINS = 21, parameter [3:0] SLOT = 4'hC)(   // NPINS 
     // from IO map (logical pins, already synchronised) and from the ERR flags unit
     input  wire [NPINS-1:0] pins_in,
     input  wire        ext_err_pulse,
+    // TRIGGER+INJECT (slot 19) one-shot -> CHAOS; tie 1'b0 if the trigger block is not built
+    input  wire        chaos_fire,
+    output wire        chaos_fire_taken,
     // to IO map: PRBS transmit pin (out = drv_val, oe = 1 while drv_en)
     output wire        drv_en,
     output wire [4:0]  drv_sel,
@@ -61,7 +64,7 @@ module gremlin #(parameter NPINS = 21, parameter [3:0] SLOT = 4'hC)(   // NPINS 
         .done_pulse(irq_sweep_done));
 
     gremlin_chaos u_chaos (.clk(clk), .rst_n(rst_n), .acc(acc_c), .pwrite(pwrite), .addr(a),
-        .wdata(pwdata), .rdata(rd_c), .bad(bad_c),
+        .wdata(pwdata), .rdata(rd_c), .bad(bad_c), .fire(chaos_fire), .chaos_fire_taken(chaos_fire_taken),
         .chaos_pin_active(chaos_pin_active), .chaos_pin_sel(chaos_pin_sel), .chaos_pin_kind(chaos_pin_kind),
         .chaos_pin_side(chaos_pin_side), .chaos_event(chaos_event), .chaos_flip_mask(chaos_flip_mask),
         .chaos_tgt_event(chaos_tgt_event));

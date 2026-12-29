@@ -30,6 +30,7 @@ module scope #(
     input  wire [20:0] gpio_out,    // io_map, combinational
     input  wire        ext_trig,    // ERR_FLAGS bb_trig_o
     output wire        scope_done,  // to CFG+IRQ / BLACKBOX
+    output wire        scope_trig,  // added: pin edge/pattern trigger out (1 clock) to TRIGGER+INJECT src_scope
     output wire [15:0] snap_o       // to BLACKBOX SNAP_WPTR: {wr_ptr, triggered, count, trig_slot, mode}
 );
     localparam [1:0] IDLE = 2'd0, ARMED = 2'd1, POST = 2'd2, DONE = 2'd3;
@@ -218,6 +219,7 @@ module scope #(
     end
 
     assign scope_done = (mode == DONE);
+    assign scope_trig = pin_trig;   // added: same pin trigger SCOPE uses itself, ERR ext trigger not included
     assign snap_o     = {wr_ptr, triggered, count, trig_slot, mode};
 
 endmodule

@@ -1,38 +1,88 @@
-# Hardening notes (pre-layout, 15 Dec 2026)
+# Hardening notes: v6 RTL (pre-layout, 28 Dec 2026)
 
 Target: IHP sg13cmos5l, Tiny Tapeout tile 8x4 (1724.16 x 710.64 um = 1.225 mm^2), 50 MHz (CLOCK_PERIOD 20 ns).
-RTL = team repo + all 4 fixes of SOC_RTL_FIXES_v3.patch (49 files, flattened into src/).
+RTL = team v6 repo (USB LS device, 10M RMII RX, TRIGGER+INJECT, FIFO bank v6, CRC-32) + F-SOC-5/6 fixes
+(rtl-fixes-v6.zip), 54 files flattened into src/. src/config.json = the settings of v5 run 7 (the last passing
+Actions run): AREA 0 synthesis, fanout 16, setup margins 5.0/4.6, slew/cap 35/35, slow default corner,
+setup gate on the typical corner.
 
-## Synthesis (Yosys 0.33, sg13cmos5l_stdcell typ 1.20 V 25 C, flat, ABC area mapping)
+## Synthesis (Yosys 0.33, sg13cmos5l typ 1.20 V 25 C, flat)
 
-| Item | Value |
-|---|---|
-| Std cells | 24,968 (3,866 flip-flops, all sg13cmos5l_dfrbpq_1) |
-| Cell area | 397,550 um^2 |
-| Share of the 8x4 die | 32.4 % (template target density 60 %) |
-| Latches | 0 |
-| Inferred memories left for SRAM | 0 (IMEM 32x16, SCOPE 16x16, trace, FIFOs all become flops) |
+| | v5 (run 7 RTL) | v6 |
+|---|---|---|
+| Std cells | 24,968 | 29,015 |
+| Flip-flops | 3,866 | 4,473 |
+| Cell area | 397,550 um^2 | 462,692 um^2 (+16 %) |
+| Share of 8x4 die | 32.4 % | 37.8 % |
+| Latches / memories for SRAM | 0 / 0 | 0 / 0 |
 
-Expect the final placed area to grow by about 15-25 % (clock tree, fanout buffers, hold fixing,
-resizing), which still leaves room under 60 %. No SRAM macro is needed.
+v5 run 7 placed at 43.8 % utilization, so v6 should land near 51 %, under the 60 % target density.
 
-Largest blocks (cell area, um^2): imem 48.4k, probe 38.3k, scope 31.5k, apb_addr_match 29.1k,
-machine 21.5k, gremlin_sweep 21.2k, protocol_helper 19.9k, gremlin_prbs 18.5k, gremlin_chaos 16.2k,
-gremlin_watch 16.1k, sm_debug 12.5k, cfg_irq 11.5k, apb_crc 10.7k, clk_rec 9.9k.
-GREMLIN (all four parts) is about 73k, the biggest optional feature if area ever gets tight.
+New v6 blocks (um^2): usb_ep_buf 18.5k, usb_ls_pkt 13.4k, usb_line_layer 3.9k, apb_fifo_bank_v6 16.2k,
+apb_crc (32-bit) 18.5k, trigger_inject 5.1k, rx_frame_gate 2.8k, eth_rx 0.7k.
 
-## Timing (OpenSTA, slow corner 1.08 V 125 C, ideal clock, no wire load)
+## Timing estimate (OpenSTA, slow 1.08 V 125 C, ideal clock, crude buffer trees, no wires)
 
-Netlist with a simple buffer tree on every net with fanout > 10 (as the resizer would do):
-worst setup slack +9.30 ns at 20 ns (longest path 10.2 ns, 50+ cells, CFG/SM decode into a FIFO/SM
-register), recovery slack +18.6 ns. Routing adds wire delay; the GDS action's STA is the signoff number.
+| | v5 | v6 |
+|---|---|---|
+| Worst setup slack, estimate | +9.30 ns | +8.23 ns |
+| Worst setup slack after routing | -0.34 ns slow (run 7, Actions) | -0.36 ns slow (local LibreLane 3.1.0, 28 Dec) |
+
+The estimate is about 9.6 ns optimistic against the routed v5 result, so v6 with the same settings is
+expected near -1.4 ns at the slow corner (typical corner passes, which is what the run-7 gate checks).
+v6 worst path: SM program counter u_pc.addr -> IMEM read (combinational fetch) -> decode ->
+trigger_inject counter u_trig.left (new in v6).
 
 ## Lint
 
-Verilator 5.020 `--lint-only -Wall`: 0 errors; warnings only (UNUSEDSIGNAL, TIMESCALEMOD,
-PINCONNECTEMPTY, DECLFILENAME after the flatten renames, WIDTHEXPAND, SYNCASYNCNET on the reset sync).
+Verilator 5.020 -Wall: 0 errors (warnings only).
 
-## Renamed files when flattening rtl/ into src/
+## Routed result (local LibreLane 3.1.0 run, same flow as the GDS action, 28 Dec 2026)
 
-i2c_slave/top.v -> i2c_slave_top.v, i2c_slave/fsm.v -> i2c_fsm.v, other i2c_slave/*.v -> i2c_*.v;
-bus/, protocol_helper/, gremlin/ files keep their names. Module names are unchanged.
+RTL includes F-SOC-7 (USB wrong-length packets raise err_pid), i.e. team main after the 28 Dec merge.
+
+| Check | Result |
+|---|---|
+| Utilization | 50.96 % (40,361 cells incl. fill/tap) |
+| Global route overflow / detailed route errors | 0 / 0 |
+| Magic DRC / LVS / antenna | 0 / clean / 0 |
+| Setup WS typ / fast / slow | +7.13 / +10.77 / -0.36 ns (39 paths, slow corner only) |
+| Hold WS (worst, fast corner) | +0.019 ns, 0 violations |
+| Max slew / max cap | 12 slew warnings (slow corner) / 0 |
+
+The 39 slow-corner paths all start at the SM program counter (fetch_addr, combinational IMEM fetch)
+and end at FIFO bank memory bit 15, rsp_rdata or CRC raw registers. The flow passes because the setup
+gate is the typical corner (SETUP_VIOLATION_CORNERS, same as run 7).
+
+## Timing gate-level simulation (SDF)
+
+Post-route netlist + OpenSTA SDF (cell and wire delays, timing checks), Icarus 14 with
+`-gspecify -ginterconnect`, $sdf_annotate in test/tb.v when SDF_FILE is defined:
+`make -B GATES=yes MY_ARGS="-gspecify -ginterconnect -DSDF_FILE=\\\"slow.sdf\\\""`.
+Icarus 12 cannot run the IHP cell models with timing (their delayed_* signals stay undriven).
+
+Results (28 Dec 2026), 5 tests x 3 corners at 50 MHz:
+
+| Test | typ | slow | fast |
+|---|---|---|---|
+| test_reset_and_id | PASS | PASS | PASS |
+| test_imem_write_read | PASS | PASS | PASS |
+| test_wrong_address_nack | PASS | PASS | PASS |
+| test_irq_force | PASS | PASS | PASS |
+| test_uart_tx_persona | PASS | PASS | PASS |
+
+Timing-check reports: 0 on slow and fast. Typical shows 3 $setuphold hold reports at t = 0.83 ns on
+sm_pins_dir flops, before the first real clock edge, while reset and inputs are still settling from X
+(start-up artefact, not a design path). The slow-corner STA paths (-0.36 ns) are not exercised by these
+tests. Icarus limits: negative REMOVAL limits are clamped to 0, 4 SETUPHOLD limits could not be updated.
+KLayout DRC with the Tiny Tapeout precheck deck (ihp-sg13cmos5l.drc): 0 violations.
+
+## 29 Dec: friend's v6 settings merged into src/config.json
+
+Taken from the friend's passing v6 run (commit 356e234, setup +3.34 ns slow, hold +0.111 ns, slew 0):
+- MAX_FANOUT_CONSTRAINT 10, PL/GRT setup margins 7.0/6.5
+- GRT repair slew/cap 80/70, GRT repair max wire 350
+- Their SDC: src/tt_um_js_protocol_emulator.sdc (clock 20 ns, uncertainty 0.25, IO delay 4 ns, 0.05 pF loads, buf_4 drivers, ena/rst_n false path), used as PNR_SDC_FILE and SIGNOFF_SDC_FILE.
+- Removed SETUP_VIOLATION_CORNERS (typ only) and DEFAULT_CORNER: setup is now checked on all corners.
+
+Not taken, on purpose: their switch-off of Magic streamout/DRC and Netgen LVS (TT Action runs these and precheck expects them), their own folder paths (VERILOG_FILES come from info.yaml, the 8x4 DEF comes from the TT tools), DIE_AREA/FP_DEF_TEMPLATE (TT tools add them).
