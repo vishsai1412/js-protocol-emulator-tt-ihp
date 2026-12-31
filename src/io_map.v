@@ -122,7 +122,7 @@ module io_map #(
         end else if (wr_ok) begin
             pinmap[off[IDX_W-1:0]] <= pwdata[0];
             for (i = 0; i < N_BIDIR; i = i + 1)
-                if (off == N_OUT + i) odmap[i] <= pwdata[1];
+                if (off == N_OUT[ADDR_W-1:0] + i[ADDR_W-1:0]) odmap[i] <= pwdata[1];
         end else if (own_ok) begin
             owner <= pwdata[1:0];
         end
@@ -133,7 +133,7 @@ module io_map #(
         if (in_range) begin
             prdata[0] = pinmap[off[IDX_W-1:0]];
             for (j = 0; j < N_BIDIR; j = j + 1)
-                if (off == N_OUT + j) prdata[1] = odmap[j];
+                if (off == N_OUT[ADDR_W-1:0] + j[ADDR_W-1:0]) prdata[1] = odmap[j];
         end else if (is_owner) begin
             prdata = {{(DATA_W-2){1'b0}}, owner};
         end

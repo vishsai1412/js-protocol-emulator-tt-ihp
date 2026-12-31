@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 // apb_master.v - I2C-slave request -> APB3 master (IDLE -> SETUP -> ACCESS)
 // Request: pulse i2c_valid while apb_ready=1 (inputs are captured on that cycle).
 // Response: apb_transc_valid is a 1-cycle pulse; rdata/err are valid with it.

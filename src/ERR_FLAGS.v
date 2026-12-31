@@ -77,7 +77,6 @@ module err_flags_apb_slave #(
     wire        err_cond;       // Invalid access condition (write to RO or unmapped reg)
     wire        apb_access;     // APB Access phase (PSEL && PENABLE) for this slave
     wire        apb_wr_fire;    // Valid APB write commit in Access phase
-    wire        apb_rd_fire;    // Valid APB read access in Access phase
     wire        ctrl_global_en; // Bit 0 of ERR_CTRL: enables hardware error capture
 
     // Error Aggregation & Next-State Signals
@@ -103,7 +102,6 @@ module err_flags_apb_slave #(
     assign err_cond       = PADDR[3] || (reg_idx > REG_CTRL) || ((reg_idx == REG_RAW) && PWRITE);
     assign apb_access     = slave_sel && PENABLE && PREADY;
     assign apb_wr_fire    = apb_access && PWRITE && !err_cond;
-    assign apb_rd_fire    = apb_access && !PWRITE && !err_cond;
 
     // Control Bits
     assign ctrl_global_en = err_ctrl_q[0];

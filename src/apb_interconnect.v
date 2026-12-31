@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 // apb_interconnect.v - address decode + return mux, 1 master -> 20 slave slots + default-error slave
 // 10-bit word address (1024 words), 4 pages of 256 words (page = paddr[9:8], set by the I2C slave PAGE reg).
 // Word 0xFF of every page is the PAGE register, handled in the I2C slave, never decoded here.

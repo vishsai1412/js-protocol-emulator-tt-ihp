@@ -86,3 +86,15 @@ Taken from the friend's passing v6 run (commit 356e234, setup +3.34 ns slow, hol
 - Removed SETUP_VIOLATION_CORNERS (typ only) and DEFAULT_CORNER: setup is now checked on all corners.
 
 Not taken, on purpose: their switch-off of Magic streamout/DRC and Netgen LVS (TT Action runs these and precheck expects them), their own folder paths (VERILOG_FILES come from info.yaml, the 8x4 DEF comes from the TT tools), DIE_AREA/FP_DEF_TEMPLATE (TT tools add them).
+
+Local LibreLane 3.1.0 run with this merged config (29 Dec, tt_tool --harden, same as the Action):
+setup slow +3.01 / typ +8.89 / fast +11.23 ns (0 violations), hold +0.096 ns (fast), slew/cap 0/0,
+util 51.6%, 41,154 cells, detailed-route DRC 0, antenna 0.
+Signoff of that run: Magic DRC 0, Netgen LVS 0, antenna 0 (manufacturability report all passed), power 18.7 mW.
+
+## 31 Dec: PC-reset fix and lint clean-up (team RTL "(7)")
+
+- 8 files updated from the team repo: machine.v, apb_subsys.v, apb_master.v, apb_interconnect.v, apb_imem.v, io_map.v, ERR_FLAGS.v, probe.v.
+- Behaviour change: machine.v resets the PC with `!rst_n | restart`, so SM_CTRL RESTART starts the next program at address 0. The rest is timescale lines, explicit widths, one unused wire removed and empty pin connections.
+- Lint (LibreLane Verilator step) went from 47 to 40 warnings. All 40 are reviewed and waived in src/lint_waivers.vlt, used through "LINTER_VLTS" in src/config.json. With the waivers the lint step reports 0 warnings, so any new warning stands out.
+- Same backend settings as the passing run 640249d. Checked here: cocotb tests 5/5 on RTL, SoC env on the new RTL (see thread).

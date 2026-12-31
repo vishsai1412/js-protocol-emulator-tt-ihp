@@ -1,3 +1,4 @@
+`timescale 1ns/1ps
 // apb_imem.v - APB3 slave wrapper for the single-SM imem (32 x 16, JS Version 5).
 //
 // Address:  10-bit word address. PADDR[4:0] = instruction index.

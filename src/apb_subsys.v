@@ -163,7 +163,7 @@ module apb_subsys (
         .clk(clk), .rst_n(rst_n),
         .paddr(paddr), .psel(psel_load), .penable(penable), .pwrite(pwrite),
         .pwdata(pwdata), .prdata(prd_load), .pready(prdy_load), .pslverr(perr_load),
-        .load_mode(load), .imem_we_en(), .sm_run_en(sm_run_en)
+        .load_mode(load), .imem_we_en(), .sm_run_en(sm_run_en), .run_start_pulse(), .load_enter_pulse()
     );
 
     wire        tx_full, rx_empty, tx_over_set, rx_under_set;

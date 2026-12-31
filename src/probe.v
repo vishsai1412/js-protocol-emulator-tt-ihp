@@ -174,7 +174,7 @@ module probe #(
             A_FLAG: prdata = {13'b0, flags};
             A_CLASS: prdata = {13'b0, cls};
             A_ACTL: prdata = act_mask[15:0];
-            A_ACTH: prdata = {8'b0, act_mask[N_PINS-1:16]};
+            A_ACTH: prdata = {{(32-N_PINS){1'b0}}, act_mask[N_PINS-1:16]};
             A_MIDX: prdata = midx;
             A_MDAT: prdata = (midx < N_PINS) ? {8'b0, map_mem[midx[4:0]]} : 16'd0;
             A_CMAP: prdata = (midx < N_PINS) ? {13'b0, cls_mem[midx[4:0]]} : 16'd0;

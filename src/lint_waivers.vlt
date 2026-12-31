@@ -1,0 +1,49 @@
+// Reviewed lint waivers for tt_um_js_protocol_emulator (v6, PC-reset fix). One rule per known warning,
+// so any NEW warning still shows up. Generated from the GitHub run, reviewed 31 Dec 2026, trimmed to the 40 warnings left after the RTL lint fixes.
+`verilator_config
+
+// PINCONNECTEMPTY (13): Outputs left open on purpose. run_start_pulse/load_enter_pulse: the PC is now reset by SM_CTRL RESTART in machine.v, so these pulses are not needed.
+lint_off -rule PINCONNECTEMPTY -file "*/apb_subsys.v" -match "* pin connected by name with empty reference: 'imem_we_en'*"
+lint_off -rule PINCONNECTEMPTY -file "*/apb_subsys.v" -match "* pin connected by name with empty reference: 'run_start_pulse'*"
+lint_off -rule PINCONNECTEMPTY -file "*/apb_subsys.v" -match "* pin connected by name with empty reference: 'load_enter_pulse'*"
+lint_off -rule PINCONNECTEMPTY -file "*/apb_subsys.v" -match "* pin connected by name with empty reference: 'rec_locked'*"
+lint_off -rule PINCONNECTEMPTY -file "*/i2c_slave_top.v" -match "* pin connected by name with empty reference: 'sda_fall'*"
+lint_off -rule PINCONNECTEMPTY -file "*/i2c_slave_top.v" -match "* pin connected by name with empty reference: 'sda_rise'*"
+lint_off -rule PINCONNECTEMPTY -file "*/protocol_helper_top.v" -match "* pin connected by name with empty reference: 'rx_drop_o'*"
+lint_off -rule PINCONNECTEMPTY -file "*/emulator_core.v" -match "* pin connected by name with empty reference: 'persona_done'*"
+lint_off -rule PINCONNECTEMPTY -file "*/emulator_core.v" -match "* pin connected by name with empty reference: 'sm_stalled'*"
+lint_off -rule PINCONNECTEMPTY -file "*/emulator_core.v" -match "* pin connected by name with empty reference: 'state_o'*"
+lint_off -rule PINCONNECTEMPTY -file "*/emulator_core.v" -match "* pin connected by name with empty reference: 'snapshot_valid'*"
+lint_off -rule PINCONNECTEMPTY -file "*/emulator_core.v" -match "* pin connected by name with empty reference: 'missed_err'*"
+lint_off -rule PINCONNECTEMPTY -file "*/emulator_core.v" -match "* pin connected by name with empty reference: 'irq_sweep_done'*"
+
+// UNUSEDSIGNAL (25): Unused bits (upper address bits, spare status bits). No function depends on them.
+lint_off -rule UNUSEDSIGNAL -file "*/emulator_core.v" -match "Signal is not used: 'parity_bit'*"
+lint_off -rule UNUSEDSIGNAL -file "*/emulator_core.v" -match "Signal is not used: 'err_irq'*"
+lint_off -rule UNUSEDSIGNAL -file "*/emulator_core.v" -match "Bits of signal are not used: 'x_psel'[11,9:7,4:0]*"
+lint_off -rule UNUSEDSIGNAL -file "*/emulator_core.v" -match "Bits of signal are not used: 'sm_flip_sh'[31:21]*"
+lint_off -rule UNUSEDSIGNAL -file "*/apb_subsys.v" -match "Bits of signal are not used: 'ext_prdata'[191:176,159:112,79:0]*"
+lint_off -rule UNUSEDSIGNAL -file "*/apb_subsys.v" -match "Bits of signal are not used: 'ext_pready'[11,9:7,4:0]*"
+lint_off -rule UNUSEDSIGNAL -file "*/apb_subsys.v" -match "Bits of signal are not used: 'ext_pslverr'[11,9:7,4:0]*"
+lint_off -rule UNUSEDSIGNAL -file "*/apb_addr_match.v" -match "Bits of signal are not used: 'paddr'[9:4]*"
+lint_off -rule UNUSEDSIGNAL -file "*/scope.v" -match "Bits of signal are not used: 'pins_in'[13:7]*"
+lint_off -rule UNUSEDSIGNAL -file "*/scope.v" -match "Bits of signal are not used: 'gpio_out'[20:14,6:0]*"
+lint_off -rule UNUSEDSIGNAL -file "*/scope.v" -match "Bits of signal are not used: 'pic_sh'[38:8]*"
+lint_off -rule UNUSEDSIGNAL -file "*/blackbox.v" -match "Bits of signal are not used: 'PWDATA'[15:3]*"
+lint_off -rule UNUSEDSIGNAL -file "*/protocol_helper_top.v" -match "Bits of signal are not used: 'pwdata'[15:9]*"
+lint_off -rule UNUSEDSIGNAL -file "*/chip_top_ctrl.v" -match "Bits of signal are not used: 'status_i'[10]*"
+lint_off -rule UNUSEDSIGNAL -file "*/chip_top_ctrl.v" -match "Bits of signal are not used: 'wd_mask'[8]*"
+lint_off -rule UNUSEDSIGNAL -file "*/probe.v" -match "Bits of signal are not used: 'paddr'[9:4]*"
+lint_off -rule UNUSEDSIGNAL -file "*/apb_crc.v" -match "Bits of signal are not used: 'paddr'[9:5]*"
+lint_off -rule UNUSEDSIGNAL -file "*/apb_crc.v" -match "Bits of signal are not used: 'raw'[31:16]*"
+lint_off -rule UNUSEDSIGNAL -file "*/apb_parity.v" -match "Bits of signal are not used: 'paddr'[9:4]*"
+lint_off -rule UNUSEDSIGNAL -file "*/parity_slot.v" -match "Bits of signal are not used: 'mask_f'[16]*"
+lint_off -rule UNUSEDSIGNAL -file "*/protocol_helper.v" -match "Bits of signal are not used: 'n_ent'[8:4]*"
+lint_off -rule UNUSEDSIGNAL -file "*/protocol_helper.v" -match "Bits of signal are not used: 'cur'[8]*"
+lint_off -rule UNUSEDSIGNAL -file "*/protocol_helper.v" -match "Bits of signal are not used: 'prv'[8:4]*"
+lint_off -rule UNUSEDSIGNAL -file "*/gremlin_prbs.v" -match "Bits of function variable are not used: 's'[12:9,7,3:0]*"
+lint_off -rule UNUSEDSIGNAL -file "*/gremlin_prbs.v" -match "Bits of signal are not used: 'seed_src'[15]*"
+
+// SYNCASYNCNET (2): Reset synchroniser in the top module, checked by hand.
+lint_off -rule SYNCASYNCNET -file "*/tt_um_js_protocol_emulator.v" -match "Signal flopped as both synchronous and async: 'tt_um_js_protocol_emulator.rst_sync'*"
+lint_off -rule SYNCASYNCNET -file "*/imem.v" -match "Signal flopped as both synchronous and async: 'tt_um_js_protocol_emulator.u_core.u_sys.u_imem.__Vcellinp__u_imem__rst'*"

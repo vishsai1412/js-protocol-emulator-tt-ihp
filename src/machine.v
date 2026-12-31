@@ -378,7 +378,7 @@ module machine #(
 
   // the PC holds during an injected (EXEC) instruction unless it jumps
   pc u_pc (
-    .clk(clk), .rst(!rst_n),
+    .clk(clk), .rst(!rst_n | restart),
     .penable(exe & (jmp_take | ~exec_pend)), .stall(stall),
     .jmp(jmp_take), .din(jmp_tgt),
     .pend(wrap_top), .wrap_target(wrap_bot),
