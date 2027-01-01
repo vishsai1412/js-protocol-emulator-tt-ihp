@@ -44,7 +44,7 @@
   "RUN_POST_GRT_RESIZER_TIMING": true,
   "DESIGN_REPAIR_MAX_SLEW_PCT": 35,
   "DESIGN_REPAIR_MAX_CAP_PCT": 35,
-  "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 80,
+  "GRT_DESIGN_REPAIR_MAX_SLEW_PCT": 65,
   "GRT_DESIGN_REPAIR_MAX_CAP_PCT": 70,
 
   "//": "Run 7: teammate low-util run (43% util, all corners clean locally); run 6 base was's 50 MHz signoff settings (setup +3.70 slow, all corners clean)",

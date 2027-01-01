@@ -98,3 +98,10 @@ Signoff of that run: Magic DRC 0, Netgen LVS 0, antenna 0 (manufacturability rep
 - Behaviour change: machine.v resets the PC with `!rst_n | restart`, so SM_CTRL RESTART starts the next program at address 0. The rest is timescale lines, explicit widths, one unused wire removed and empty pin connections.
 - Lint (LibreLane Verilator step) went from 47 to 40 warnings. All 40 are reviewed and waived in src/lint_waivers.vlt, used through "LINTER_VLTS" in src/config.json. With the waivers the lint step reports 0 warnings, so any new warning stands out.
 - Same backend settings as the passing run 640249d. Checked here: cocotb tests 5/5 on RTL, SoC env on the new RTL (see thread).
+
+## 1 Jan 2027: slew clean-up
+
+GitHub run bdc6f5b (PC fix) passed with 5 max-slew warnings on the slow corner (2 nets driven by 1x gates).
+Change: GRT_DESIGN_REPAIR_MAX_SLEW_PCT 80 -> 65 in src/config.json (post-route repair now fixes them).
+Local LibreLane 3.1.0 run with this config: slew 0 / cap 0 / fanout 0 on all corners, setup slow +2.04 / typ +8.66 / fast +11.45 ns,
+hold +0.095 ns, 0 violations, util 51.4%, routing DRC and antenna 0, lint 0 warnings.
